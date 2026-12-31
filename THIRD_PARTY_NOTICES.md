@@ -8,6 +8,9 @@ Where it says "this repository", it means pq-guard.
 
 The npm packages are not copied into this repository. npm fetches them, each with its own license.
 
+The owner's page draws its QR code with "QRCode for JavaScript", MIT, Copyright (c) 2009 Kazuhiko Arase, from the package `qrcode-terminal` 0.12.0
+(Apache-2.0). The built page has this notice in it.
+
 ---
 
 # Third-party code in the built program

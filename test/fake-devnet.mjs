@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from '@solana/kit';
 import { DEVNET } from '../src/net.mjs';
-import { addressBytes, CLOCK, limits, parseVault, SYSTEM, TAG, toAddress } from '../src/vendor/guard.mjs';
+import { addressBytes, CLOCK, limits, parseRequest, parseVault, SYSTEM, TAG, toAddress } from '../src/vendor/guard.mjs';
 
 export const LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
 export const PROGRAM_DATA = toAddress(new Uint8Array(32).fill(7));
@@ -25,7 +25,7 @@ export function decode(wire) {
   return { signature: b58(Object.values(tx.signatures)[0]), keys: m.staticAccounts, header: m.header, instructions: m.instructions.map((i) => ({ program: m.staticAccounts[i.programAddressIndex], programIdIndex: i.programAddressIndex, indices: i.accountIndices ?? [], accounts: (i.accountIndices ?? []).map((n) => m.staticAccounts[n]), data: Buffer.from(i.data ?? []) })) };
 }
 
-export async function fakeDevnet({ accounts = {}, genesis = DEVNET.genesis, faucet = true } = {}) {
+export async function fakeDevnet({ accounts = {}, genesis = DEVNET.genesis, faucet = true, port: from = 19700 } = {}) {
   const fake = { genesis, faucet, height: 100, blocks: 0, accounts: new Map(Object.entries(accounts)), statuses: new Map(), transactions: new Map(), history: [], sent: [], calls: [], hook: null };
   const now = () => BigInt(Math.floor(Date.now() / 1000));
   const lamports = (a) => fake.accounts.get(a)?.lamports ?? 0;
@@ -33,26 +33,41 @@ export async function fakeDevnet({ accounts = {}, genesis = DEVNET.genesis, fauc
   fake.add = add; fake.balance = lamports;
   const refuse = (code) => { throw { InstructionError: [1, { Custom: code }] }; };
   const makeAccount = (payer, a, data) => { if (fake.accounts.has(a)) refuse(7108); add(payer, -RENT(data.length)); fake.accounts.set(a, { owner: DEVNET.program, lamports: RENT(data.length), data }); };
+  /** The vault's record of one address. The program makes it with the first payment, or when the owner lists the address. */
+  const record = (payer, vault, to, a) => { if (!fake.accounts.has(a)) { const r = Buffer.alloc(288); r.write('PQGTO__1'); r.set(addressBytes(vault), 16); r.set(addressBytes(to), 48); makeAccount(payer, a, r); } return fake.accounts.get(a).data; };
   function run({ program, accounts: a, data: d }) {
     if (program === SYSTEM && d.readUInt32LE(0) === 2) { const n = Number(d.readBigUInt64LE(4)); if (lamports(a[0]) < n) throw { InstructionError: [1, { Custom: 1 }] }; add(a[0], -n); add(a[1], n); return; }
     if (program !== DEVNET.program) return;
-    const tag = d[0], v = fake.accounts.get(a[tag === TAG.pay || tag === TAG.deposit ? 1 : 0])?.data;
+    const tag = d[0], v = fake.accounts.get(a[[TAG.pay, TAG.deposit, TAG.setRecipient, TAG.request].includes(tag) ? 1 : 0])?.data;
     const ownerActed = (by = 1n) => v.writeBigUInt64LE(v.readBigUInt64LE(8) + by, 8);
     if (tag === TAG.addKey) makeAccount(a[0], a[1], Buffer.alloc(5168));
     else if (tag === TAG.create) { const n = Buffer.alloc(432); n.write('PQGUARD1'); d.copy(n, 24, 33, 65); n.fill(5, 56, 88); makeAccount(a[0], a[1], n); }
     else if (tag === TAG.deposit) { const n = Number(d.readBigUInt64LE(1)); add(a[0], -n); add(a[1], n); }
     else if (tag === TAG.setRules) { d.copy(v, 88, 1, 107); ownerActed(); }
+    else if (tag === TAG.setRecipient) { record(a[0], a[1], toAddress(new Uint8Array(d.subarray(1, 33))), a[3])[8] = d[33]; ownerActed(); }
     else if (tag === TAG.stop) { v[88 + 105] = 0; ownerActed(2n ** 32n); }
     else if (tag === TAG.resume) { v[88 + 105] = 1; ownerActed(); }
     else if (tag === TAG.withdraw) { const n = Number(d.readBigUInt64LE(1)); add(a[0], -n); add(a[2], n); ownerActed(); }
-    else if (tag === TAG.pay) {
+    else if (tag === TAG.request) { const r = Buffer.alloc(176); r.write('PQGREQ_1'); r.set(addressBytes(a[1]), 16); r.set(addressBytes(a[0]), 48); r.set(d.subarray(1, 89), 80); makeAccount(a[0], a[3], r); }
+    else if (tag === TAG.approve) {
+      const q = fake.accounts.get(a[2]).data, r = parseRequest(new Uint8Array(q));
+      if (d.readBigUInt64LE(1) !== v.readBigUInt64LE(8)) refuse(7101);
+      if (!v[88 + 105]) refuse(7118);
+      if (r.paid) refuse(7127);
+      if (a[3] !== r.recipient) refuse(7112);
+      if (r.amount > BigInt(lamports(a[0]) - RENT(432))) refuse(7110);
+      q[8] = 1; add(a[0], -Number(r.amount)); add(a[3], Number(r.amount)); ownerActed();
+    } else if (tag === TAG.pay) {
       const vault = parseVault(new Uint8Array(v)), amount = d.readBigUInt64LE(1), left = limits(vault, null, now());
       if (!vault.rules.running) refuse(7118);
       if (left.ended) refuse(7121);
+      // Before the limits, as in the program.
+      const status = fake.accounts.get(a[4])?.data[8] ?? 0;
+      if (status === 2 || (vault.rules.listedOnly && status !== 1)) refuse(7122);
       if (amount > vault.rules.maxPayment) refuse(7124);
       if (amount > left.left) refuse(7125);
       if (amount > BigInt(lamports(a[1]) - RENT(432))) refuse(7110);
-      if (!fake.accounts.has(a[4])) { const r = Buffer.alloc(288); r.write('PQGTO__1'); makeAccount(a[0], a[4], r); }
+      record(a[0], a[1], a[3], a[4]).writeBigInt64LE(now() / 3600n, 80);
       add(a[1], -Number(amount)); add(a[3], Number(amount));
       v.writeBigUInt64LE(vault.agentCounter + 1n, 16);
       const hour = now() / 3600n, at = 216 + 8 * Number(hour % 25n);
@@ -83,6 +98,7 @@ export async function fakeDevnet({ accounts = {}, genesis = DEVNET.genesis, fauc
     getGenesisHash: () => fake.genesis,
     getAccountInfo: (a) => ({ value: shown(a) }),
     getMultipleAccounts: (list) => ({ value: list.map(shown) }),
+    getProgramAccounts: (program, { filters }) => [...fake.accounts].filter(([, x]) => x.owner === program && filters.every((f) => (f.dataSize ? x.data.length === f.dataSize : x.data.subarray(f.memcmp.offset, f.memcmp.offset + 32).equals(Buffer.from(addressBytes(f.memcmp.bytes)))))).map(([pubkey]) => ({ pubkey, account: shown(pubkey) })),
     getBalance: (a) => ({ value: lamports(a) }),
     getMinimumBalanceForRentExemption: RENT,
     getBlockHeight: () => fake.height,
@@ -103,9 +119,9 @@ export async function fakeDevnet({ accounts = {}, genesis = DEVNET.genesis, fauc
     const reply = (o, status = 200, headers = {}) => s.writeHead(status, { 'content-type': 'application/json', ...cors, ...headers }).end(JSON.stringify({ jsonrpc: '2.0', id: 1, ...o }));
     try { if (await fake.hook?.({ method, params, reply, response: s })) return; reply({ result: methods[method](...params) }); } catch (e) { reply({ error: e instanceof Error ? { code: -32000, message: e.stack } : e }); }
   });
-  // Ports 19700 to 19779. The page and the shop of `npm run devnet` take higher ones in the tests.
-  for (let port = 19700; ; port++) {
-    if (port > 19779) throw new Error('No free port from 19700 to 19779');
+  // Ports 19700 to 19779, unless a test names others. The page and the shop of `npm run devnet` take higher ones in the tests.
+  for (let port = from; ; port++) {
+    if (port >= from + 80) throw new Error(`No free port from ${from} to ${from + 79}`);
     try { await new Promise((r, x) => server.once('error', x).listen(port, '127.0.0.1', r)); fake.url = `http://127.0.0.1:${port}`; break; } catch (e) { if (e.code !== 'EADDRINUSE') throw e; server.removeAllListeners('listening'); }
   }
   fake.count = (method) => fake.calls.filter((c) => c.method === method).length;

@@ -74,3 +74,27 @@ What remains uncertain:
 - A stop does not end a payment that the agent has signed. If the vault runs again within the 60 seconds, with the same agent key, that payment
   can still land, within the limits. A new agent key ends it.
 - An address that was asked for twice at once is bought twice, if the seller delivers the earlier one before the later one starts.
+
+## When the seller is paid into a vault too
+
+The price is then paid to the address of the seller's own vault, of the same program. The kit's test shop does that if `GUARD_SHOP_VAULT` names a vault on its
+network when it starts. Left out, the shop is paid into an ordinary wallet.
+
+1. The seller makes a vault like anybody else, with `new` and `owner setup`, and then stops it: `owner stop`. A stopped vault still receives, and its owner can
+   still withdraw. Otherwise the seller's agent key can pay from it, within its limits.
+2. The buyer's owner lists it: `owner sellers add <address>`. The program never pays an unlisted vault, whatever the limits are. Before it signs, the
+   owner's device checks that the address follows from the program, an owner's key and the vault's number, that this key is on Solana, and that it is not
+   their own vault. It cannot check who has the key.
+3. The agent pays as usual. The seller's check is the same: the vault's balance has to go up by exactly the price.
+
+An approval, `owner withdraw` and closing a vault pay ordinary wallets only. So a price over the limits needs new limits.
+
+**What is post-quantum here.** The payment goes from one vault's balance to the other's in one instruction, under the agent's Falcon-512 signature. No wallet
+with an Ed25519 key holds it in between. Around that, Ed25519 stays: the wallets that pay network fees and rent, the wallet that the money came from, the
+wallet that a withdrawal goes to, and Solana's validators.
+
+Somebody with a quantum computer could get the keys of the fee wallets from their addresses, empty them, and so hold up payments and also stops. They could
+carry a signed payment in a transaction of their own, which a seller may then not accept although it was paid. They could not change its recipient or
+its amount. Breaking the connection to a website or to the Solana server is another way in. A false price or address from a shop is held by the limits, and by the
+list if "only these sellers" is on. A false owner's page can take the owner's key, and a false Solana server can get rules signed that the owner did not
+mean, as the README says. If the validators' keys fall, the ledger itself is not safe, and no vault can change that.

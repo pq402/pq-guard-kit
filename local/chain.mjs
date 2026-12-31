@@ -70,7 +70,7 @@ console.log('Starting a Solana validator on this computer...');
 const log = openSync(at('validator.log'), 'w');
 // Without --reset it goes on with the ledger that is there, so the network's id stays the one that the program was built for.
 const validator = spawn('solana-test-validator', ['--ledger', at('ledger'), '--mint', address('deployer'), '--bind-address', '127.0.0.1', '--rpc-port', String(base), '--faucet-port', String(base + 2),
-  '--gossip-port', String(base + 3), '--dynamic-port-range', `${base + 10}-${base + 45}`, '--limit-ledger-size', '10000', '--log'], { env, stdio: ['ignore', log, log] });
+  '--gossip-port', String(base + 3), '--dynamic-port-range', `${base + 10}-${base + 45}`, '--limit-ledger-size', '100000', '--log'], { env, stdio: ['ignore', log, log] });
 let closing = false;
 const close = () => { closing = true; validator.kill('SIGINT'); };
 process.on('SIGINT', close); process.on('SIGTERM', close); process.on('exit', () => validator.kill('SIGINT'));
@@ -129,14 +129,16 @@ if (file) {
 }
 
 const site = await serveSite({ port: base + 5, network: { name: 'local', rpc, genesis, program }, walletFile: at('site-wallet.json') });
-const shop = await startShop({ port: base + 6, rpc, genesis, program, walletFile: at('shop-wallet.json') });
+// GUARD_SHOP_VAULT is the address of a vault on this network, into which the shop is then paid. Left out, it is an ordinary wallet.
+const shopVault = process.env.GUARD_SHOP_VAULT;
+const shop = await startShop({ port: base + 6, rpc, genesis, program, walletFile: at('shop-wallet.json'), vault: shopVault }).catch((error) => { console.error(error.message); process.exit(1); });
 writeFileSync(at('network.json'), JSON.stringify({ name: 'local', rpc, genesis, program, site, shop, vault: existsSync(at('vault-commit')) ? readFileSync(at('vault-commit'), 'utf8').trim() : null }, null, 2));
 console.log(`
-Ready. Leave this window open.
+Ready. Leave this window open. Other devices in your network can reach this test network too, which has only test money.
 
   Solana, on this computer   ${rpc}
   Page for the owner         ${site}
-  A shop that charges        ${shop}/report
+  A shop that charges        ${shop}/report${shopVault ? `\n  The shop is paid into      ${shopVault}, a vault` : ''}
 
 Next, in another window:     node src/cli.mjs new
 `);

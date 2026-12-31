@@ -1,7 +1,7 @@
 // The small interface to Solana. It is plain JSON-RPC, so a validator on this computer and Devnet differ only in the address,
 // the network's id and the program's id. Works in Node and in a browser.
 import { appendTransactionMessageInstructions, compileTransaction, createKeyPairSignerFromPrivateKeyBytes, createTransactionMessage, getBase58Encoder, getBase64EncodedWireTransaction, getSignatureFromTransaction, partiallySignTransaction, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from '@solana/kit';
-import { CLOCK, computeLimit, ERRORS, parseClock, parseRecipient, parseVault, recipientAddress, sha256, TAG, toAddress } from './vendor/guard.mjs';
+import { CLOCK, computeLimit, ERRORS, KEY_LEN, keyAddress, parseClock, parseRecipient, parseRequest, parseVault, RECIPIENT_LEN, recipientAddress, REQUEST_LEN, requestAddress, sha256, TAG, toAddress, vaultAddress } from './vendor/guard.mjs';
 
 const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 /** The vault program on Devnet. `sha256` is of the published file, which has to be what is on chain. */
@@ -64,6 +64,37 @@ export function connect({ rpc: url, genesis, program }) {
     return answer.result;
   };
   const confirmed = { commitment: 'confirmed' };
+  let search = true; const seen = new Map();
+  /**
+   * The vault's records of one size. Version 5 of Solana's validator no longer has the search `getProgramAccounts`. Then the vault's own history says
+   * which records there are: `tags` are the instructions that make one, with the place of its address among the accounts. `age` is how many seconds
+   * back to look. Throws unless the server showed all of that time, or everything since the vault was made, because a part would look like the whole.
+   */
+  async function recordsOf(vault, size, tags, age) {
+    if (search) try { return await call('getProgramAccounts', program, { ...confirmed, encoding: 'base64', filters: [{ dataSize: size }, { memcmp: { offset: 16, bytes: vault } }] }); } catch (error) { if (error.code !== -32601) throw error; search = false; }
+    const names = new Set(), found = [], since = age ? Number(await chain.clock()) - age : 0; let whole = false;
+    scan: for (let before, page = 0; page < 5; page++) {
+      const list = await call('getSignaturesForAddress', vault, { ...confirmed, limit: 200, ...(before && { before }) });
+      for (const { signature, err, blockTime } of list) {
+        if (blockTime && blockTime < since) { whole = true; break scan; }
+        if (err) continue;
+        const name = `${vault}/${signature}`;
+        // Read once, because the page looks every few seconds.
+        if (!seen.has(name)) {
+          const tx = await chain.transaction(signature);
+          if (!tx) break scan;
+          seen.set(name, callsIn(tx, program).filter(({ accounts }) => accounts[1] === vault).map(({ data, accounts }) => ({ tag: data[0], accounts })));
+        }
+        for (const { tag, accounts } of seen.get(name)) if (tag === TAG.create) whole = true; else if (Object.hasOwn(tags, tag)) names.add(accounts[tags[tag]]);
+      }
+      if (list.length < 200) break;
+      before = list.at(-1).signature;
+    }
+    if (!whole) throw new Error('This Solana server has no search, and it does not show enough of the history of this vault. A list from it could lack something, so this kit does not use it');
+    const all = [...names];
+    for (let i = 0; i < all.length; i += 100) { const part = all.slice(i, i + 100), { value } = await call('getMultipleAccounts', part, { ...confirmed, encoding: 'base64' }); value.forEach((account, n) => { if (account?.owner === program) found.push({ pubkey: part[n], account }); }); }
+    return found;
+  }
   const chain = {
     url, genesis, program, call,
     /** Throws unless this is the network that the program was built for. */
@@ -84,6 +115,16 @@ export function connect({ rpc: url, genesis, program }) {
       const found = await chain.account(address);
       const vault = found?.owner === program ? parseVault(found.data) : null;
       return vault && { ...vault, address, balance: found.lamports };
+    },
+    /**
+     * The vault at an address that somebody else gave us, or null. The address has to follow from the program, the hash of the owner's key and the
+     * vault's number. A server cannot make that up, so it cannot pass off a mistyped address as a vault. The owner's key has to be on Solana too.
+     */
+    async vaultAt(address) {
+      const found = await chain.vault(address);
+      if (!found || await vaultAddress(program, found.owner, found.index) !== address) return null;
+      const key = await chain.account(await keyAddress(program, found.owner));
+      return key?.owner === program && key.data.length === KEY_LEN && found.owner.every((x, i) => x === key.data[16 + i]) ? found : null;
     },
     /** The clock and the vault from one and the same block. */
     async now(vault) {
@@ -117,15 +158,49 @@ export function connect({ rpc: url, genesis, program }) {
       const found = await chain.account(await recipientAddress(program, vault, to));
       return found?.owner === program ? parseRecipient(found.data) : null;
     },
+    /** Every address that the vault has a record of, with its status: 1 listed, 0 not listed, 2 blocked. Only the owner can change a status. */
+    async recipients(vault) {
+      const found = await recordsOf(vault, RECIPIENT_LEN, { [TAG.setRecipient]: 3, [TAG.pay]: 4 });
+      return found.map(({ account }) => parseRecipient(fromBase64(account.data[0]))).filter((r) => r?.vault === vault);
+    },
+    /** Requests to this vault that can still be approved, the oldest end first. Each is checked against its own address, which is made from its content. */
+    async requests(vault) {
+      // A request is open for two days at most.
+      const list = await recordsOf(vault, REQUEST_LEN, { [TAG.request]: 3 }, 180_000), now = await chain.clock(), open = [];
+      for (const { pubkey, account } of list) {
+        const r = account.owner === program ? parseRequest(fromBase64(account.data[0])) : null;
+        if (r && !r.paid && r.vault === vault && r.until >= now && r.until <= now + 172_800n && await requestAddress(program, vault, r.body) === pubkey) open.push({ ...r, address: pubkey });
+      }
+      return open.sort((a, b) => Number(a.until - b.until));
+    },
+    /** One request, the clock and, if it is named, the vault from the same block. `request` is null if there is none, or none any more. */
+    async request(address, vault) {
+      const { value: [clock, found, there] } = await call('getMultipleAccounts', [CLOCK, address, ...(vault ? [vault] : [])], { ...confirmed, encoding: 'base64' });
+      return { clock: parseClock(fromBase64(clock.data[0])), request: found?.owner === program ? parseRequest(fromBase64(found.data[0])) : null, vault: there?.owner === program ? parseVault(fromBase64(there.data[0])) : null };
+    },
+    /**
+     * The transaction that approved a request. For a request that is gone, `whole` says that this server showed everything from its filing to its
+     * clearing, so that null means there was none. A server that is behind, or that lacks a transaction which it lists, does not count.
+     */
+    async approvalOf(address) {
+      let filed = false, cleared = false, missing = false;
+      for (const { signature, err } of await call('getSignaturesForAddress', address, { ...confirmed, limit: 1000 })) {
+        if (err) continue;
+        const tx = await chain.transaction(signature), did = (tag, at) => callsIn(tx, program).some(({ data, accounts }) => data[0] === tag && accounts[at] === address);
+        if (did(TAG.approve, 2)) return { signature, whole: true };
+        missing ||= !tx; filed ||= did(TAG.request, 3); cleared ||= did(TAG.clearRequest, 0);
+      }
+      return { signature: null, whole: filed && cleared && !missing };
+    },
     transaction: (signature, commitment = 'confirmed') => call('getTransaction', signature, { commitment, encoding: 'json', maxSupportedTransactionVersion: 0 }),
     async status(signature) { return (await call('getSignatureStatuses', [signature], { searchTransactionHistory: true })).value[0]; },
     /** Builds and signs. Nothing is sent, so `signature` can be saved before anything happens. */
-    async prepare(payer, instructions, { units = 300_000 } = {}) {
+    async prepare(payer, instructions, { units = 300_000, also = [] } = {}) {
       const { blockhash, lastValidBlockHeight } = (await call('getLatestBlockhash', confirmed)).value;
       const message = pipe(createTransactionMessage({ version: 'legacy' }), (m) => setTransactionMessageFeePayer(payer.address, m),
         (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, m),
         (m) => appendTransactionMessageInstructions([computeLimit(units), ...instructions], m));
-      const signed = await partiallySignTransaction([payer.keyPair], compileTransaction(message));
+      const signed = await partiallySignTransaction([payer, ...also].map((x) => x.keyPair), compileTransaction(message));
       const wire = getBase64EncodedWireTransaction(signed), bytes = fromBase64(wire).length;
       if (bytes > MAX_BYTES) throw Object.assign(new Error(`The transaction has ${bytes} bytes, and Solana takes ${MAX_BYTES}`), { bytes });
       return { wire, bytes, signature: getSignatureFromTransaction(signed), lastValidBlockHeight };

@@ -15,6 +15,8 @@ export function fakeStore(now = Date.now) {
     if (name === 'GET' && !rest.length) return { result: live?.value ?? null };
     if (name === 'INCR' && !rest.length) { const v = String(Number(live?.value ?? 0) + 1); kept.set(key, { value: v, end: live?.end ?? null }); return { result: Number(v) }; }
     if (name === 'SET' && rest.length === 4 && rest[1] === 'EX' && rest[2] > 0 && rest[3] === 'NX') { if (live) return { result: null }; kept.set(key, { value: String(rest[0]), end: now() + rest[2] * 1000 }); return { result: 'OK' }; }
+    if (name === 'SET' && rest.length === 3 && rest[1] === 'EX' && rest[2] > 0) { kept.set(key, { value: String(rest[0]), end: now() + rest[2] * 1000 }); return { result: 'OK' }; }
+    if (name === 'DEL' && !rest.length) return { result: Number(kept.delete(key)) };
     return { error: 'ERR unknown command' };
   };
   globalThis.fetch = async (url, init) => {
@@ -29,8 +31,8 @@ export function fakeStore(now = Date.now) {
 }
 
 /** `showsPath` false: the function sees its own address and not the one that was asked for. */
-export async function fakeHost({ dir, port, rpc, feeWallet, copies = 3, showsPath = true }) {
-  const site = `http://127.0.0.1:${port}`, { all } = await hostedFiles({ site, feeWallet, rpc }), settings = JSON.parse(all['vercel.json']);
+export async function fakeHost({ dir, port, rpc, feeWallet, pushKey, copies = 3, showsPath = true }) {
+  const site = `http://127.0.0.1:${port}`, { all } = await hostedFiles({ site, feeWallet, rpc, pushKey }), settings = JSON.parse(all['vercel.json']);
   for (const [name, text] of Object.entries(all)) { mkdirSync(join(dir, name, '..'), { recursive: true }); writeFileSync(join(dir, name), text); }
   const functions = [];
   for (let i = 0; i < copies; i++) functions.push((await import(`${join(dir, 'api/site.mjs')}?copy=${port}-${i}`)).default);

@@ -91,7 +91,7 @@ test('the owner types the address, puts the link in, signs, stops, and is told t
   assert.match(await page.run(`document.getElementById('vault').innerText`), new RegExp(`owner restore --site ${host.site}[^]*owner stop --direct`)); assert.match(await page.run(`document.getElementById('facts').innerText`), new RegExp(vault));
   // The wallet for fees is empty: the page has to name the way without it.
   const quiet = wrong.length;
-  assert.match(await page.run(`document.getElementById('facts').innerText`), /Per payment\s+0\.002 SOL/); chain.hook = noFees;
+  assert.match(await page.run(`document.getElementById('facts').innerText`), /Per payment\s+0\.002 SOL[^]*Can pay\s+anybody/); chain.hook = noFees;
   await press('stop'); await says('/network fees is empty.*may still be running.*--direct/'); await page.fits('no-fees'); chain.hook = null;
   await press('stop'); await says('/^Stopped/'); assert.equal(await role(), 'status'); await page.fits('stopped');
   assert.equal(wrong.length, quiet); assert.deepEqual(wrong, [], 'errors in the browser, also about the content security policy');

@@ -1,6 +1,8 @@
-// What the page's services have to remember between two requests. Three operations, so that any store with an expiry can stand behind them:
+// What the page's services have to remember between two requests. Five operations, so that any store with an expiry can stand behind them:
 //   putNew(key, value, seconds)  keeps a text if the key is free. True if it was free
+//   put(key, value, seconds)     keeps a text, also in place of another one
 //   get(key)                     the text, or null
+//   drop(key)                    forgets it
 //   add(key, seconds)            counts one up and returns the new count. The count ends `seconds` after its first one
 // Everything has an end. Nothing here is ever a key, a secret of a link or an IP address.
 
@@ -13,6 +15,8 @@ export function memoryStore({ max = 10_000, now = Date.now } = {}) {
   };
   return {
     async putNew(key, value, seconds) { if (live(key)) return false; set(key, value, seconds); return true; },
+    async put(key, value, seconds) { set(key, value, seconds); },
+    async drop(key) { kept.delete(key); },
     async get(key) { return live(key)?.value ?? null; },
     async add(key, seconds) { const x = live(key); if (x) return ++x.value; set(key, 1, seconds); return 1; },
   };
@@ -29,6 +33,8 @@ export function redisStore({ url, token, prefix = 'guard1/' }) {
   };
   return {
     putNew: async (key, value, seconds) => (await ask('', ['SET', prefix + key, value, 'EX', seconds, 'NX'])).result === 'OK',
+    put: async (key, value, seconds) => { await ask('', ['SET', prefix + key, value, 'EX', seconds]); },
+    drop: async (key) => { await ask('', ['DEL', prefix + key]); },
     get: async (key) => (await ask('', ['GET', prefix + key])).result ?? null,
     // The key is made together with its end, in one step. A count that lost its end would refuse for ever.
     add: async (key, seconds) => Number((await ask('/multi-exec', [['SET', prefix + key, 0, 'EX', seconds, 'NX'], ['INCR', prefix + key]]))[1].result),

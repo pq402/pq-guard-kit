@@ -1,7 +1,7 @@
 {
   "name": "pq402-guard-kit",
   "version": "0.0.0",
-  "description": "Prototype: give your agent a vault with limits that Solana enforces, and a separate owner's key that sets them. Unaudited, test SOL only.",
+  "description": "Prototype (beta) of a post-quantum wallet for AI agents: a vault on Solana with limits. The agent's key and the owner's key both use Falcon-512. Unaudited, test SOL only.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -12,6 +12,7 @@
     "guard": "src/cli.mjs"
   },
   "scripts": {
+    "start": "node src/cli.mjs try",
     "local": "node local/chain.mjs",
     "devnet": "node local/devnet.mjs",
     "test": "node --test --test-concurrency=1 --test-timeout=400000 test/*.test.mjs"

@@ -3,17 +3,22 @@
 For the person who runs the website. **Devnet only, test SOL only.** `site/build.mjs` makes a folder. Sending that folder to a host is a
 separate step that you do yourself.
 
+**Not tried yet:** a real host, a real store, a real phone, Safari, and the push services of Google, Apple, Mozilla and Microsoft. The tests use
+stand-ins for all of them.
+
 ## What runs there
 
 | Part | What it does | What it holds |
 |---|---|---|
 | Three files: the page, its script, `network.json` | Runs in the owner's browser | Nothing. The owner's key stays in that browser |
 | `/mail/...` | Passes one sealed message, the owner's public key, to the agent's computer | The message, for 15 minutes |
-| `/carry` | Sends what the owner signed to Solana and pays the fee of 0.000005 SOL | The key of a wallet with a little test SOL. It has no power over any vault |
+| `/carry` | Sends what the owner signed to Solana and pays the fee of 0.000005 SOL, or twice that for a change of the sellers' list | The key of a wallet with a little test SOL. It has no power over any vault |
+| `/phone`, `/notify` | Optional: the owner's phone shows a notification when the agent asks for a payment | The key for notifications. It has no power over any vault either |
 
 **The store** is a Redis database that is reached over HTTPS, for example from Upstash. Copies of a function share no memory, so messages and
 counts have to be somewhere. Each entry is made together with its end, and the store deletes it then: messages after 15 minutes, counts after
-a day at most. The code needs three operations, which are in `site/stores.mjs`. For another provider, write those three again.
+a day at most, and a phone's address for notifications after 60 days. The code needs five operations, which are in `site/stores.mjs`. For another
+provider, write those five again.
 `site/vercel.mjs` is the only file that knows Vercel.
 
 ## Limits
@@ -23,6 +28,9 @@ a day at most. The code needs three operations, which are in `site/stores.mjs`. 
 | One vault | 20 | 20 |
 | One internet address (IPv6: one household) | 60 | 60 |
 | All together | 1,000 | 1,000 |
+
+A change of the sellers' list has two signatures, so it counts as two: at most 10 a day for one vault. The second one is by a new key without SOL, because the
+vault program asks for a payer that signs. The site's own wallet is never that payer. For an address without a record, which would cost more, the site pays nothing.
 
 All of it is at most 0.01 test SOL a day while the store works. If the store is down, each copy of the function counts stops for itself, so only
 what is in the wallet is a sure end. Keep little in it. There are also limits for requests in ten minutes, with stops counted apart. A vault's count goes up
@@ -63,6 +71,40 @@ they trust, then the same command with `--direct`. The page also always shows th
    whether it comes with its content policy. A setting that is changed later counts only after the next deployment.
 7. Make a vault with a phone: `node src/cli.mjs new --site https://vault.example.com`. Then stop it from the phone.
 
+## Notifications on the owner's phone
+
+Optional. Without the two settings below, everything else works, and the page says in one sentence what to do instead.
+
+1. `node site/build.mjs --new-push-key <file outside this folder>` makes the key and shows its public half. No account anywhere is needed.
+2. Put what is in the file into the host's secret setting `PUSH_KEY`, for Production only.
+3. Add `--push-key <public half>` to the build command, and to `--check`. If `PUSH_KEY` is another key or is missing, the function says so in its log
+   and works without notifications. **Keep the key.** With a new one, every owner has to turn notifications on again.
+
+**What happens.** The agent's computer files its request on Solana and then calls `/notify` with the request's address. The function looks the request up
+on Solana. Only an open, unpaid request to a running vault makes a phone buzz, and only once. The message is always the same: "Your agent asks for a
+payment. Open your vault to look." It goes to the phone encrypted, and a tap opens this page at the request.
+
+**Who can add a phone.** Whoever has the owner's key. The page signs the phone's address for notifications with it, and the function checks that. The signed
+text begins differently from a vault instruction, so it is good for nothing else.
+
+| Limit | |
+|---|---:|
+| Requests that make phones buzz, per vault in any 60 minutes | 4 |
+| Per vault in a UTC day | 12 |
+| All vaults together in a UTC day | 2,000 |
+| Phones per vault. A sixth takes the place of the one that was away the longest | 5 |
+
+Somebody who stole an agent's key can use up a vault's four and keep a real request quiet. The page shows every open request, with or without a notification.
+The function sends to the push services of Google, Apple, Mozilla and Microsoft only, and those see when a phone gets a message, not what it says.
+The store has the phone's address for notifications and its two public values, under a name that only the function can compute from a vault. It is deleted when
+the push service says that it is dead, when the owner turns it off, or 60 days after the page was last opened there.
+
+**iPhone and iPad** show notifications only for a page that was put on the Home Screen, from iOS 16.4 on. That app has a storage of its own, so the key from
+Safari is not in it: the owner types the backup code there once, or makes the vault there from the start. Safari's seven days do not apply to it.
+**Android:** open the page in Chrome or Firefox, tap "Notify me on this device" and allow it. Nothing has to be installed.
+
+## Protect the mailbox
+
 Add a [rate limit](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) for paths that start with `/mail` in the host's firewall. Every plan
 has at least one such rule, and it counts in each region separately. The function's own limit for reading counts in each copy separately.
 
@@ -90,5 +132,6 @@ What lowers the risk:
 Whoever controls the website, its domain or the account at the host can change the page and take keys. Two-factor sign-in on both accounts, few
 people with access, and `--check` from time to time lower that risk. `--check` sees what the site sends to you, not what it sends to somebody else.
 
-**Phones forget.** Safari deletes what a page has stored after seven days of use without a visit to that page. The backup code is then the only way
+**Phones forget.** Safari deletes what a page has stored after seven days of use without a visit to that page. A page on the Home Screen
+[is exempt from that](https://webkit.org/tracking-prevention/). The backup code is then the only way
 back, so the owner has to have written it down.

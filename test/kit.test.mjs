@@ -8,10 +8,10 @@ import { after, before, test } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { attempt, loadNetwork, make, open, payFor, status } from '../src/agent.mjs';
+import { attempt, getTestSol, loadNetwork, make, open, payFor, status } from '../src/agent.mjs';
 import { mailbox, makeLink, readLink } from '../src/link.mjs';
 import { connect, fingerprint, toBase64, walletFrom } from '../src/net.mjs';
-import { backupCode, ownerDevice, ownerFrom, seedFrom } from '../src/owner.mjs';
+import { backupCode, ownerDevice, ownerFrom, seedFrom, straight } from '../src/owner.mjs';
 import { owner as signs } from '../src/vendor/guard.mjs';
 import { checkVaultPayment, decodeHeader, encodeHeader, HEADER, NETWORK, referenceOf } from '../src/x402.mjs';
 
@@ -175,10 +175,56 @@ test('an agent pays through MCP and cannot get around a limit', async () => {
     const paid = await use('vault_pay', { url: `${me.shop}/mcp` });
     assert.deepEqual([paid.outcome, paid.amount, paid.untrustedBody, paid.isError], ['paid', '0.005 SOL', 'content[31m', false]);
     const state = await use('vault_status', {});
-    assert.deepEqual([state.state, state.leftNow], ['running', '0.045 SOL']);
+    assert.deepEqual([state.state, state.canPay, state.leftNow], ['running', 'anybody', '0.045 SOL']);
     await device.setLimits({ payment: 1_000_000n, day: 1_000_000n, days: 5 });
     const refused = await use('vault_pay', { url: `${me.shop}/more` });
     assert.deepEqual([refused.outcome, refused.isError], ['not_paid', true]);
     assert.match(refused.reason, /Only the owner can change that/);
   } finally { await client.close(); }
+});
+
+test('with "only these sellers" on, the vault pays nobody else, and the list and the setting change nothing else', async () => {
+  const wallet = await walletFrom(randomBytes(32)), fresh = async () => (await walletFrom(randomBytes(32))).address, [stranger, other] = [await fresh(), await fresh()];
+  await getTestSol(chain, wallet.address, 100_000_000n, () => {});
+  const cost = async (work) => { const had = await chain.balance(wallet.address); await work(); return had - await chain.balance(wallet.address); };
+  /** Everything but the setting and the owner's counter, which goes up with each signature. */
+  const rest = async () => { const { counter: _, balance: _b, rules: { listedOnly: _l, ...rules }, ...v } = await chain.vault(me.vault); return { ...v, rules }; };
+  await device.setLimits({ payment: 10_000_000n, day: 200_000_000n, days: 5 }, fingerprint(me.key.hash));
+  await device.stop();
+  const was = await rest();
+  assert.equal(was.rules.running, false);
+  assert.equal(await cost(() => device.setSeller(wallet, seller.address, true)), 5_000n, 'the agent paid this seller before, so its record is there');
+  assert.equal(await cost(() => device.setSeller(wallet, other, true)), await chain.rent(288) + 5_000n, 'the record of a new one is paid for once');
+  assert.equal(await cost(() => device.setSeller(wallet, other, false)), 5_000n);
+  await device.setOnlyListed(true);
+  assert.deepEqual(await rest(), was, 'still stopped, with the same limits, agent and spending');
+  assert.deepEqual(await device.sellers(), [seller.address]);
+
+  await device.resume();
+  assert.equal((await status(me)).onlyListed, true);
+  assert.equal((await payFor(me, `${me.shop}/listed`)).delivered, true);
+  // Without the kit's own check: the program refuses it, for the fee alone, and makes no record. One that was taken off is refused as well.
+  for (const to of [stranger, other]) {
+    const had = await chain.balance(me.wallet.address);
+    assert.equal((await attempt(me, to, 1_000_000n)).refused.code, 7122);
+    assert.deepEqual([had - await chain.balance(me.wallet.address), await chain.balance(to)], [5_000n, 0n]);
+  }
+  assert.equal(await chain.recipient(me.vault, stranger), null);
+  await device.setSeller(wallet, seller.address, false);
+  const had = await chain.balance(me.wallet.address), paid = await counter();
+  await assert.rejects(payFor(me, `${me.shop}/removed`), (e) => e.name === 'NotPaid' && /only to the sellers on a list/.test(e.message) && e.message.includes(seller.address));
+  assert.deepEqual([await chain.balance(me.wallet.address), await counter()], [had, paid], 'no fee and no payment');
+
+  // The agent cannot list anybody. And a switch that was signed before a stop dies with it, so it cannot start the vault again.
+  const v = await device.read(), where = { genesis: network.genesis, program: network.program, vault: v.address, origin: v.origin }, at = { counter: v.counter, until: (await chain.clock()) + 300n };
+  const send = straight(chain, wallet);
+  assert.match((await send('', await signs.setRecipient(me.key, where, at, wallet.address, stranger, 1))).error, /does not hold the key/);
+  const early = await signs.setRules(key, where, at, { ...v.rules, listedOnly: false });
+  await device.stop();
+  assert.match((await send('', early)).error, /something else was signed first/);
+  assert.deepEqual([(await device.read()).rules.running, (await device.read()).rules.listedOnly], [false, true]);
+
+  await device.resume();
+  await device.setOnlyListed(false);
+  assert.equal((await attempt(me, stranger, 1_000_000n)).refused, null, 'off means anybody, within the limits');
 });

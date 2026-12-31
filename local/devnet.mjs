@@ -20,7 +20,7 @@ try {
   // `new` gives this wallet a little of its test SOL, so that a person needs the faucet once and not twice.
   const feeWallet = (await savedWallet(at('site-wallet.json'))).address;
   // A payment is more than an empty address has to hold, so the shop needs no SOL of its own.
-  const shop = await startShop({ port: base + 6, ...network, walletFile: at('shop-wallet.json'), needs: 0 });
+  const shop = await startShop({ port: base + 6, ...network, walletFile: at('shop-wallet.json'), needs: 0, vault: process.env.GUARD_SHOP_VAULT });
   writeFileSync(at('network.json'), JSON.stringify({ ...network, site, shop, feeWallet }, null, 2));
   const fees = await chain.balance(feeWallet);
   console.log(`
@@ -29,7 +29,7 @@ Ready. Leave this window open.
   Vault program on Devnet    ${DEVNET.program}
                              the published file, and nobody can change it
   Page for the owner         ${site}
-  A shop that charges        ${shop}/report
+  A shop that charges        ${shop}/report${process.env.GUARD_SHOP_VAULT ? `\n  The shop is paid into      ${process.env.GUARD_SHOP_VAULT}, a vault` : ''}
   Pays the network fees of   ${feeWallet}
   what the owner signs       has ${sol(fees)}${fees < 1_000_000n ? '. "new" fills it. If you have a vault already, send it a little test SOL' : ''}
 

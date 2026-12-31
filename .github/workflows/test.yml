@@ -1,7 +1,7 @@
 name: Offline tests
 
-# Needs no secrets. The test talks to a stand-in for Devnet on the runner itself. test/kit.test.mjs and test/lost.test.mjs need a
-# Solana validator and are not run here.
+# Needs no secrets. The test talks to a stand-in for Devnet on the runner itself. The other test files need a
+# Solana validator or a browser, or are left out to keep this short, and are not run here.
 on:
   push:
     branches: [main]
@@ -32,4 +32,4 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: node src/cli.mjs --help
-      - run: node --test --test-timeout=120000 test/devnet.test.mjs test/hosted.test.mjs
+      - run: node --test --test-timeout=120000 test/devnet.test.mjs test/hosted.test.mjs test/try.test.mjs test/no-search.test.mjs

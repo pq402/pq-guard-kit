@@ -154,6 +154,15 @@ describe('what the site pays for', () => {
     const no = await send(s, 'withdraw', { ip: '198.51.100.4' }); assert.match(no.error, /all the network fees/); assert.equal(no.siteDown, true);
     assert.ok((await send(s, 'stop', { ip: '198.51.100.4' })).signature, 'stops are counted apart'); assert.ok((await send(make_({ limits: null }), 'resume')).signature);
   });
+  test('a list change has two signatures and counts as two, only for an address with a record, and a stop still works', async () => {
+    const s = make_({ limits: { ...limits, vault: 4, address: 100, total: 100 } }), to = me.wallet.address;
+    const list = async (status) => { const v = await device.read(), i = await signs.setRecipient(key, { genesis: network.genesis, program: network.program, vault: v.address, origin: v.origin }, { counter: v.counter, until: BigInt(Math.floor(Date.now() / 1000)) + 180n }, feeWallet.address, to, status);
+      return (await s(new Request(`${host.site}/carry`, { method: 'POST', body: JSON.stringify({ action: 'setRecipient', accounts: i.accounts.slice(1, 4).map((a) => a.address), data: toBase64(i.data) }) }), '198.51.100.9')).json(); };
+    const n = sends(), none = await list(1); assert.match(none.error, /no record of this address yet/); assert.equal(none.siteDown, undefined, '--direct is no help here'); assert.equal(sends(), n);
+    await device.setSeller(me.wallet, to, false);
+    assert.ok((await list(1)).signature); assert.deepEqual(await device.sellers(), [to]); assert.ok((await list(0)).signature); assert.match((await list(1)).error, /for this vault 4 times today/);
+    assert.ok((await send(s, 'stop')).signature); await device.resume();
+  });
   test('a wrong signature costs nothing and does not use up the count of a vault', async () => {
     const s = make_(), n = sends();
     chain.hook = ({ method, reply }) => { if (method !== 'simulateTransaction') return false; reply({ result: { value: { err: { InstructionError: [1, { Custom: 7100 }] } } } }); return true; };

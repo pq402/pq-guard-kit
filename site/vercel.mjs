@@ -2,6 +2,7 @@
 // Everything that only Vercel has is in this file: the visitor's address in a header, and the settings as environment variables.
 import { walletFrom } from '../src/net.mjs';
 import { createService, LIMITS } from './service.mjs';
+import { createPush } from './push.mjs';
 import { redisStore } from './stores.mjs';
 
 /* global __NETWORK__ */
@@ -12,7 +13,13 @@ export async function start(env = process.env, more = {}) {
   if (wallet.address !== network.feeWallet) throw new Error('FEE_WALLET is not the wallet that this site was built for');
   // Vercel's own way to add Upstash uses the first names, and Upstash's own page the second ones.
   const store = more.store ?? redisStore({ url: env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL, token: env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN });
-  return createService({ network, rpc: env.SOLANA_RPC || network.rpc, wallet, store, limits: LIMITS, site: network.site, landSeconds: 45, ...more });
+  // Notifications are an extra. A wrong key for them must not take the owner's stop away, so it only turns them off.
+  let push = null;
+  if (network.pushKey) try {
+    push = createPush({ privateKey: env.PUSH_KEY, site: network.site });
+    if (push.publicKey !== network.pushKey) throw new Error('PUSH_KEY is not the key that this site was built for');
+  } catch (error) { push = null; console.error('No notifications:', error.message); }
+  return createService({ network, push, rpc: env.SOLANA_RPC || network.rpc, wallet, store, limits: LIMITS, site: network.site, landSeconds: 45, ...more });
 }
 let service;
 export default {

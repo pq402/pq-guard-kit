@@ -18,12 +18,29 @@ export function readLink(link) {
   return secret.length === 32 && agentHash.length === 32 ? { secret, agentHash } : null;
 }
 
+/** Opens the owner's page at one request, with what the agent says that it is for. The page checks it against the request on Solana. */
+export const askLink = (site, fields) => `${site}/#ask=${url64(text.encode(JSON.stringify(fields)))}`;
+export function readAsk(link) {
+  const m = /#ask=([\w-]{1,8000})$/.exec(link);
+  try { return m && JSON.parse(new TextDecoder().decode(un64(m[1]))); } catch { return null; }
+}
+
+/** Stands for the page's address if there is no page: the owner's commands run on a second computer, and people carry what is said between the two. */
+export const APART = 'two-computers';
+/** What the agent's computer tells the owner's then: the hash of the agent's key, which is public. No secret, no limits, no address to open. */
+export const makeCode = (agentHash) => `guard-setup:devnet:${url64(agentHash)}`;
+export function readCode(code) {
+  const agentHash = /^guard-setup:devnet:[\w-]{43}$/.test(code) && un64(code.slice(-43));
+  return agentHash && makeCode(agentHash) === code ? { agentHash } : null;
+}
+
 /** The address of a page that somebody named: https, or http on this computer for a trial. Nothing after the host. */
 export function siteFrom(text) {
   const url = URL.canParse(text ?? '') ? new URL(text) : null;
   if (!url || !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Name the page by its address alone, such as https://vault.example.com');
   return url.origin;
 }
+export const homeFrom = (text) => (text === APART ? text : siteFrom(text));
 
 /** Two boxes, one for each direction. */
 export function mailbox(site, secret) {
