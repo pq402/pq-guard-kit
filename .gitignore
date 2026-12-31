@@ -1,0 +1,16 @@
+node_modules/
+.local*/
+hosted-site/
+.guard*/
+*.so
+.env*
+.DS_Store
+.claude/
+*.log
+*.tgz
+*-wallet.json
+*-keypair.json
+agent.json
+owner.json
+deployer.json
+program.json

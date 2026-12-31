@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your agent's vault</title>
+<style>
+  :root { color-scheme: light; --ink: #221a16; --soft: #6d5f57; --line: #e6d8cb; --go: #c2410c; --edge: #8f7f74 }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #fdf6ee; color: var(--ink); font: 17px/1.5 system-ui, sans-serif }
+  main { max-width: 30rem; margin: 0 auto; padding: 2rem 1.25rem 4rem }
+  h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 .5rem }
+  p { margin: .6rem 0; overflow-wrap: anywhere } .soft { color: var(--soft); font-size: .95rem }
+  label { display: block; margin: 1rem 0 0 } label span { display: block; font-weight: 600 }
+  input { width: 100%; font: inherit; padding: .7rem .8rem; border: 1px solid var(--edge); border-radius: .6rem; background: #fff; color: inherit }
+  button { font: inherit; font-weight: 600; width: 100%; min-height: 3rem; margin-top: 1rem; border: 0; border-radius: .6rem; background: var(--go); color: #fff; cursor: pointer }
+  button.plain { background: #fff; color: var(--ink); border: 1px solid var(--edge) } button:disabled { opacity: .5; cursor: default }
+  :focus-visible { outline: 3px solid var(--go); outline-offset: 2px }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1rem; margin: 1.2rem 0; padding: 1rem; background: #fff; border: 1px solid var(--line); border-radius: .6rem } dt { color: var(--soft) } dd { margin: 0; text-align: right; overflow-wrap: anywhere }
+  code { display: block; font: 15px/1.7 ui-monospace, monospace; background: #fff; border: 1px solid var(--line); border-radius: .6rem; padding: .8rem; overflow-wrap: anywhere }
+  h1:focus { outline: none }
+  #message { min-height: 1.5rem; font-weight: 600 } #message.bad { color: #b42318 }
+  [hidden] { display: none !important }
+</style>
+<main>
+  <h1 id="title" tabindex="-1">Your agent's vault</h1>
+  <p class="soft">Prototype, unaudited. It uses test SOL, which has no value.</p>
+  <p id="message" role="status">Loading... If this stays, load the page again.</p>
+  <button class="plain" id="again" hidden>Try again</button>
+
+  <section id="none" hidden>
+    <p id="noKey">There is no owner's key in this browser. On the computer where your agent runs, type <b id="newCommand">node src/cli.mjs new</b> and open the link that it shows here.</p>
+    <form id="paste"><label><span>Or put the link in here</span><input id="pasted" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><button>Go on</button></form>
+    <button class="plain" id="showRestore">I have a backup code</button>
+    <form id="restore" hidden><label><span>Backup code</span><input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button>Bring the key back</button></form>
+  </section>
+
+  <form id="limits" hidden>
+    <p id="intro">Set what your agent can spend. Solana enforces it, also if somebody steals the agent's key.</p>
+    <label><span>Most for one payment, in SOL</span><input id="payment" inputmode="decimal" required></label>
+    <label><span>Most in any 24 hours, in SOL</span><input id="day" inputmode="decimal" required></label>
+    <label><span>Ends after, in days</span><input id="days" inputmode="numeric" required></label>
+    <label id="agentAsk" hidden><span>Agent's key, as "node src/cli.mjs status" shows it on the agent's computer</span><input id="agent" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button id="sign">Make the owner's key and sign</button>
+    <button type="button" class="plain" id="back" hidden>Back</button>
+  </form>
+
+  <section id="backup" hidden>
+    <p><b>Write down this backup code.</b> Whoever has it owns the vault. Without it, you lose the vault if this browser forgets the key. Do not keep it on the agent's computer.</p>
+    <p>You will need it: a browser can delete the key. On an iPhone or iPad that can happen after seven days of use without a visit to this page.</p>
+    <p>Type it only into <b id="host"></b>, after you typed that address yourself. A page that you reached through a link has no reason to ask for it.</p>
+    <code id="codeOut" role="group" aria-label="Backup code"></code>
+    <button id="saved">I wrote it down</button>
+  </section>
+
+  <section id="vault" hidden>
+    <dl id="facts"></dl>
+    <button id="stop">Stop all payments</button>
+    <button id="resume">Let the agent pay again</button>
+    <button class="plain" id="change">Change the limits</button>
+    <button class="plain" id="showCode">Show the backup code</button>
+    <p class="soft">If this website is ever down, or has paid enough network fees for the day, you can still stop the vault: on another computer that you trust, not the agent's, type <b id="restoreWith"></b> with your backup code, and then <b>node src/cli.mjs owner stop --direct</b>.</p>
+    <p class="soft">What this does not stop: a thief with the agent's key can take what is left for today, in payments inside your limits. Stop the vault as soon as you suspect a leak.</p>
+  </section>
+</main>
+<script type="module" src="/page.js"></script>
+</html>

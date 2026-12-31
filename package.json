@@ -1,0 +1,28 @@
+{
+  "name": "pq402-guard-kit",
+  "version": "0.0.0",
+  "description": "Prototype: give your agent a vault with limits that Solana enforces, and a separate owner's key that sets them. Unaudited, test SOL only.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "guard": "src/cli.mjs"
+  },
+  "scripts": {
+    "local": "node local/chain.mjs",
+    "devnet": "node local/devnet.mjs",
+    "test": "node --test --test-concurrency=1 --test-timeout=400000 test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
+    "@solana/kit": "8.6.0",
+    "esbuild": "0.28.2",
+    "qrcode-terminal": "0.12.0",
+    "zod": "4.6.7"
+  }
+}
