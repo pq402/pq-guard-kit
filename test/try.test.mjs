@@ -93,7 +93,10 @@ test('a port that is taken: another one at first, and later the one that the own
   const a = me.run('--no-open'); await a.said(ADDRESS); await a.stop();
   const { site } = JSON.parse(readFileSync(join(root, me.home, 'network.json'), 'utf8')), port = Number(new URL(site).port); assert.ok([19925, 20925].includes(port), site);
   const b = me.run('--no-open'); await b.said(ADDRESS); assert.equal(JSON.parse(readFileSync(join(root, me.home, 'network.json'), 'utf8')).site, site); await b.stop();
-  const other = createServer(); await new Promise((done) => other.listen(port, '127.0.0.1', done)); closers.push(() => other.close());
+  // The command ends a moment before its page does, so the port may still be in use at first.
+  const other = createServer(), listen = () => new Promise((done, failed) => other.once('error', failed).listen(port, '127.0.0.1', done));
+  for (let tries = 0; ; tries++) try { await listen(); break; } catch (e) { if (e.code !== 'EADDRINUSE' || tries === 100) throw e; await sleep(50); }
+  closers.push(() => other.close());
   const c = me.run('--no-open'); assert.equal(await c.closed, 1); assert.match(c.out, /Another program uses port .*The page needs this port, because the browser keeps your key for this address only/);
 });
 
